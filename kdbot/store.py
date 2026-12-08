@@ -227,5 +227,11 @@ class Store:
             (key, value),
         )
 
+    def settings_with_prefix(self, prefix: str) -> list[str]:
+        rows = self.db.execute(
+            "SELECT key FROM settings WHERE substr(key, 1, ?) = ? ORDER BY key", (len(prefix), prefix)
+        ).fetchall()
+        return [r["key"] for r in rows]
+
     def delete_setting(self, key: str) -> bool:
         return self.db.execute("DELETE FROM settings WHERE key = ?", (key,)).rowcount > 0

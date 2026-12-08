@@ -41,6 +41,8 @@ RESPONSE_COMMANDS = ("setresponsebef", "setresponseaft", "setresponse0bef", "set
 # Callback data of the "which command?" buttons: "setresp:<token>:<relay command or *>".
 BUTTON_PREFIX = "setresp"
 CREDIT_COST = 5
+# Most lines a /multi user (not the owner) can send in one message.
+MULTI_MAX_LINES = 10
 
 ADMIN_HELP = (
     "<b>Admin</b>\n"
@@ -51,6 +53,7 @@ ADMIN_HELP = (
     "/status – all users, credits and on/off state\n"
     "/users – premium users\n"
     "/removepremium &lt;user_id&gt;\n"
+    "/multi &lt;user_id&gt; – allow multi-line commands · /unmulti &lt;user_id&gt; · /multi – list\n"
     "/on [/command] · /off [/command]\n"
     "\n"
     "<b>What users see</b> (write your text on the lines below the command; "
@@ -146,6 +149,8 @@ class BotApp:
             "delcode": self.cmd_delcode,
             "users": self.cmd_users,
             "removepremium": self.cmd_removepremium,
+            "multi": self.cmd_multi,
+            "unmulti": self.cmd_unmulti,
             "on": self.cmd_on,
             "off": self.cmd_off,
             **{name: functools.partial(self.cmd_setresponse, name) for name in RESPONSE_COMMANDS},
@@ -155,6 +160,10 @@ class BotApp:
 
     def is_admin(self, user_id: int) -> bool:
         return user_id == self.owner_id or user_id in self.cfg.admin_ids
+
+    def can_multi(self, user_id: int) -> bool:
+        """The owner, and users given /multi, can send several lines as separate commands."""
+        return user_id == self.owner_id or self.store.get_setting(f"multi:{user_id}") is not None
 
     def is_command_off(self, cmd: str) -> bool:
         return self.store.get_setting(f"off:{cmd}") is not None
@@ -342,32 +351,34 @@ class BotApp:
         command = text.split(maxsplit=1)[0]
         if len(text.split(maxsplit=1)) < 2:
             return await self.reply(event, f"Usage: {command} &lt;your message&gt;")
+        body = text.split(maxsplit=1)[1]
+        lines = [l for l in body.split("\n") if l.strip()]
+        multi = len(lines) > 1 and self.can_multi(uid)
+        if multi and uid != self.owner_id and len(lines) > MULTI_MAX_LINES:
+            return await self.reply(event, f"❌ Too many lines: at most {MULTI_MAX_LINES} at once.")
         wait = self.cooldown.remaining(uid, wait_s)
         if wait:
             return await self.reply(event, f"⏳ Please wait {wait:.0f}s before the next request.")
-        if needs_credits and not self.store.spend_credits(uid, CREDIT_COST):
+        cost = CREDIT_COST * (len(lines) if multi else 1) if needs_credits else 0
+        if cost and not self.store.spend_credits(uid, cost):
             balance = self.store.get_credits(uid)
+            each = f"{CREDIT_COST} per line ({len(lines)} lines = {cost})" if multi else str(CREDIT_COST)
             return await self.reply(
                 event,
-                f"🔒 Not enough credits. You have {balance}, but each use costs {CREDIT_COST}.\n"
+                f"🔒 Not enough credits. You have {balance}, but this costs {each}.\n"
                 "Ask for more credits from the owner.",
             )
         self.cooldown.mark(uid)
 
-        body = text.split(maxsplit=1)[1]
         username = getattr(await event.get_sender(), "username", None)
-        lines = [l for l in body.split("\n") if l.strip()]
-        if uid == self.owner_id and len(lines) > 1:
-            # Owner only: every line goes to the target bot as its own command, all at once.
-            texts = [f"{command} {l}" for l in lines]
-            return await self._relay(event, texts, relay_cmd, needs_credits=False, username=username)
-
         if uid != self.owner_id:
             await self.notify_owner(f"USER: {user_tag(username)}\n{body}")
-        await self._relay(event, [text], relay_cmd, needs_credits=needs_credits, username=username)
+        # Multi-line: every line goes to the target bot as its own command, all at once.
+        texts = [f"{command} {l}" for l in lines] if multi else [text]
+        await self._relay(event, texts, relay_cmd, cost=cost, username=username)
 
     async def _relay(self, event, texts: list[str], relay_cmd: str, *,
-                     needs_credits: bool, username: str | None) -> None:
+                     cost: int, username: str | None) -> None:
         """Send `texts` to the target bot (together) and deliver the answers back."""
         if self.relay.busy:
             label = "In queue…"
@@ -403,14 +414,14 @@ class BotApp:
                 await self.relay.ask_many(texts, deliver)
         except Exception:
             log.exception("relay failed")
-            if needs_credits:
-                self.store.add_credits(event.sender_id, CREDIT_COST)
+            if cost:
+                self.store.add_credits(event.sender_id, cost)
             if not answered:
                 await status.edit("Something went wrong, please try again later.")
             return
         if not answered:
-            if needs_credits:
-                self.store.add_credits(event.sender_id, CREDIT_COST)
+            if cost:
+                self.store.add_credits(event.sender_id, cost)
             await status.edit(f"No answer within {self.cfg.reply_timeout:.0f}s, please try again.")
 
     def response_for(self, msg: Message, is_update: bool, username: str | None, relay_cmd: str):
@@ -579,6 +590,32 @@ class BotApp:
             await self.reply(event, "Premium removed.")
         else:
             await self.reply(event, "That user doesn't have Premium.")
+
+    async def cmd_multi(self, event, args: str) -> None:
+        arg = args.split()[0] if args.split() else ""
+        if not arg:
+            ids = [k.split(":", 1)[1] for k in self.store.settings_with_prefix("multi:")]
+            if not ids:
+                return await self.reply(event, "No users have /multi.\nUsage: /multi &lt;user_id&gt;")
+            lines = [f"<b>Users with /multi ({len(ids)}):</b>"] + [f"<code>{i}</code>" for i in ids]
+            return await self.reply(event, "\n".join(lines))
+        if not arg.lstrip("-").isdigit():
+            return await self.reply(event, "Usage: /multi &lt;user_id&gt;\nSee /status for IDs.")
+        self.store.set_setting(f"multi:{int(arg)}", "1")
+        await self.reply(
+            event,
+            f"✅ <code>{int(arg)}</code> can now send multi-line commands "
+            f"(up to {MULTI_MAX_LINES} lines, {CREDIT_COST} credits per line).",
+        )
+
+    async def cmd_unmulti(self, event, args: str) -> None:
+        arg = args.split()[0] if args.split() else ""
+        if not arg.lstrip("-").isdigit():
+            return await self.reply(event, "Usage: /unmulti &lt;user_id&gt;")
+        if self.store.delete_setting(f"multi:{int(arg)}"):
+            await self.reply(event, f"🗑 <code>{int(arg)}</code> can no longer send multi-line commands.")
+        else:
+            await self.reply(event, "That user doesn't have /multi.")
 
     async def cmd_on(self, event, args: str) -> None:
         if event.sender_id != self.owner_id:

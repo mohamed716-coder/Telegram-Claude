@@ -478,6 +478,60 @@ async def test_multiline_is_owner_only(app):
     assert app.relay.sent == ["/kd hi\nho\nhe"]
 
 
+async def test_multi_lets_a_user_send_lines_separately(app):
+    [code] = await make_code(app, "25 0 100")
+    await send(app, USER, f"/redeem {code}")
+    ev = await send(app, OWNER, f"/multi {USER}")
+    assert "can now send multi-line" in ev.last
+    ev = await send(app, USER, "/kd hi\nho\nhe")
+    assert app.relay.batches == [["/kd hi", "/kd ho", "/kd he"]]
+    assert app.store.get_credits(USER) == 100 - 3 * 5  # 5 credits per line
+
+
+async def test_multi_needs_credits_for_every_line(app):
+    [code] = await make_code(app, "25 0 10")
+    await send(app, USER, f"/redeem {code}")
+    await send(app, OWNER, f"/multi {USER}")
+    ev = await send(app, USER, "/kd hi\nho\nhe")
+    assert "Not enough credits" in ev.last and "15" in ev.last
+    assert app.relay.sent == [] and app.store.get_credits(USER) == 10
+
+
+async def test_multi_line_limit(app):
+    [code] = await make_code(app, "25 0 1000")
+    await send(app, USER, f"/redeem {code}")
+    await send(app, OWNER, f"/multi {USER}")
+    ev = await send(app, USER, "/kd " + "\n".join(str(i) for i in range(11)))
+    assert "Too many lines" in ev.last and app.relay.sent == []
+    assert app.store.get_credits(USER) == 1000
+
+
+async def test_multi_still_needs_premium(app):
+    await send(app, OWNER, f"/multi {USER}")
+    ev = await send(app, USER, "/kd hi\nho")
+    assert "needs Premium" in ev.last and app.relay.sent == []
+
+
+async def test_unmulti_and_list(app):
+    await send(app, OWNER, f"/multi {USER}")
+    ev = await send(app, OWNER, "/multi")
+    assert str(USER) in ev.last
+    ev = await send(app, OWNER, f"/unmulti {USER}")
+    assert "no longer" in ev.last
+    ev = await send(app, OWNER, "/multi")
+    assert "No users" in ev.last
+    [code] = await make_code(app, "25 0 100")
+    await send(app, USER, f"/redeem {code}")
+    await send(app, USER, "/kd hi\nho")
+    assert app.relay.sent == ["/kd hi\nho"]  # back to one message
+
+
+async def test_multi_is_admin_only(app):
+    ev = await send(app, USER, f"/multi {USER}")
+    assert ev.replies == []
+    assert not app.can_multi(USER)
+
+
 async def test_owner_multiline_skips_blank_lines(app):
     await send(app, OWNER, "/kd hi\n\nhe")
     assert app.relay.batches == [["/kd hi", "/kd he"]]

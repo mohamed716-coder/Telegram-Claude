@@ -27,6 +27,8 @@ activated with single-use codes that admins generate.
 | `/delcode <code>` | admin | Delete an unused code |
 | `/users` | admin | List Premium users with time left and credits |
 | `/removepremium <user_id>` | admin | Take Premium away from a user |
+| `/multi <user_id>` | admin | Let a user send multi-line commands (see below). `/multi` alone lists them |
+| `/unmulti <user_id>` | admin | Take multi-line commands away from a user |
 | `/on [/command]` | owner | Turn a command back on (all if none specified) |
 | `/off [/command]` | owner | Turn a command off for everyone except the owner |
 
@@ -35,6 +37,10 @@ activated with single-use codes that admins generate.
   Admins and the owner don't use credits.
 - **Credits-only codes**: `/code 5000` generates a code that adds 5000 credits
   without changing the user's days. The user must have active Premium to redeem it.
+- **Multi-line commands**: when the owner sends `/kd` with several lines, each line goes
+  to the target bot as its own `/kd` command, all at once. Give this to other users with
+  `/multi <user_id>` (IDs are in `/status`). They still need Premium, pay 5 credits per
+  line and can send at most 10 lines at once. Everyone else's lines go as one message.
 - **On/off per command**: `/off /kd` disables `/kd` for everyone except the owner.
   `/off` with no argument disables all commands. The setting survives restarts.
 - **Admins**: the Telegram account you logged in with is always admin;
