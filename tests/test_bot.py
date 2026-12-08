@@ -475,7 +475,9 @@ async def test_multiline_is_owner_only(app):
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
     ev = await send(app, USER, "/kd hi\nho\nhe")
-    assert app.relay.sent == ["/kd hi\nho\nhe"]
+    assert app.relay.sent == ["/kd hi"]  # only the first line, no batch
+    assert app.relay.batches == [] and "multi" not in ev.last.lower()
+    assert app.store.get_credits(USER) == 100 - 5
 
 
 async def test_multi_lets_a_user_send_lines_separately(app):
@@ -523,7 +525,7 @@ async def test_unmulti_and_list(app):
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
     await send(app, USER, "/kd hi\nho")
-    assert app.relay.sent == ["/kd hi\nho"]  # back to one message
+    assert app.relay.sent == ["/kd hi"]  # back to the first line only
 
 
 async def test_multi_is_admin_only(app):

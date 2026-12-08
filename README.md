@@ -40,7 +40,7 @@ activated with single-use codes that admins generate.
 - **Multi-line commands**: when the owner sends `/kd` with several lines, each line goes
   to the target bot as its own `/kd` command, all at once. Give this to other users with
   `/multi <user_id>` (IDs are in `/status`). They still need Premium, pay 5 credits per
-  line and can send at most 10 lines at once. Everyone else's lines go as one message.
+  line and can send at most 10 lines at once. Everyone else: only the first line is sent (they aren't told about `/multi`).
 - **On/off per command**: `/off /kd` disables `/kd` for everyone except the owner.
   `/off` with no argument disables all commands. The setting survives restarts.
 - **Admins**: the Telegram account you logged in with is always admin;

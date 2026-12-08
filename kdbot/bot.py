@@ -370,11 +370,18 @@ class BotApp:
             )
         self.cooldown.mark(uid)
 
+        if multi:
+            # Every line goes to the target bot as its own command, all at once.
+            texts = [f"{command} {l}" for l in lines]
+        elif "\n" in body.strip():
+            # No /multi: only the first line is sent (silently, the rest is dropped).
+            body = lines[0]
+            texts = [f"{command} {body}"]
+        else:
+            texts = [text]
         username = getattr(await event.get_sender(), "username", None)
         if uid != self.owner_id:
             await self.notify_owner(f"USER: {user_tag(username)}\n{body}")
-        # Multi-line: every line goes to the target bot as its own command, all at once.
-        texts = [f"{command} {l}" for l in lines] if multi else [text]
         await self._relay(event, texts, relay_cmd, cost=cost, username=username)
 
     async def _relay(self, event, texts: list[str], relay_cmd: str, *,
