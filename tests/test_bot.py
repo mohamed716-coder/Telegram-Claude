@@ -251,9 +251,31 @@ async def test_only_first_line_is_checked_without_multi(app):
     assert app.relay.sent == ["/kd 1hi"]
 
 
-async def test_multi_checks_every_line(app):
-    ev = await send(app, OWNER, "/kd 1hi\nho\n3he")
-    assert ev.last == "ERROR: INCORRECT INPUT" and app.relay.sent == []
+async def test_multi_checks_each_line_on_its_own(app):
+    ev = await send(app, OWNER, "/kd 1hi\nho\n3he\nx")
+    assert app.relay.batches == [["/kd 1hi", "/kd 3he"]]  # good lines are still sent
+    errors = [r.text for r in ev.replies if r.text.startswith("ERROR")]
+    assert errors == ["ERROR: INCORRECT INPUT\nho", "ERROR: INCORRECT INPUT\nx"]
+
+
+async def test_multi_charges_only_good_lines(app):
+    [code] = await make_code(app, "25 0 100")
+    await send(app, USER, f"/redeem {code}")
+    await send(app, OWNER, f"/multi {USER}")
+    await send(app, USER, "/kd 1a\nb\n2c")
+    assert app.relay.batches == [["/kd 1a", "/kd 2c"]]
+    assert app.store.get_credits(USER) == 100 - 2 * 5
+
+
+async def test_multi_all_lines_bad(app):
+    ev = await send(app, OWNER, "/kd a\nb")
+    assert [r.text for r in ev.replies] == ["ERROR: INCORRECT INPUT\na", "ERROR: INCORRECT INPUT\nb"]
+    assert app.relay.sent == []
+
+
+async def test_multi_one_good_line_left(app):
+    await send(app, OWNER, "/kd a\n7b")
+    assert app.relay.sent == ["/kd 7b"]
 
 
 async def test_commands_for_other_bots_ignored(app):

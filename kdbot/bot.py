@@ -107,6 +107,10 @@ def render(template: str, source: str) -> str:
     return LINE_TAG.sub(lambda m: line_of(source, int(m.group(1))), template)
 
 
+def starts_with_number(line: str) -> bool:
+    return line.lstrip()[:1].isdigit()
+
+
 def user_tag(username: str | None) -> str:
     return f"@{username}" if username else "Unknown"
 
@@ -354,12 +358,20 @@ class BotApp:
         body = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
         lines = [l for l in body.split("\n") if l.strip()]
         multi = len(lines) > 1 and self.can_multi(uid)
-        # The message (every line, for /multi) must start with a number.
-        checked = lines if multi else lines[:1]
-        if not checked or not all(l.lstrip()[0].isdigit() for l in checked):
-            return await self.reply(event, INCORRECT_INPUT)
         if multi and uid != self.owner_id and len(lines) > MULTI_MAX_LINES:
             return await self.reply(event, f"❌ Too many lines: at most {MULTI_MAX_LINES} at once.")
+        # The message must start with a number. With /multi each line is checked on its
+        # own: lines that don't start with a number get an error, the others are sent.
+        if not lines:
+            return await self.reply(event, INCORRECT_INPUT)
+        checked = lines if multi else lines[:1]
+        bad = [l for l in checked if not starts_with_number(l)]
+        for l in bad:
+            await self.reply(event, f"{INCORRECT_INPUT}\n{esc(l.strip())}" if multi else INCORRECT_INPUT)
+        if len(bad) == len(checked):
+            return
+        if multi:
+            lines = [l for l in lines if starts_with_number(l)]
         wait = self.cooldown.remaining(uid, wait_s)
         if wait:
             return await self.reply(event, f"⏳ Please wait {wait:.0f}s before the next request.")
@@ -375,8 +387,9 @@ class BotApp:
         self.cooldown.mark(uid)
 
         if multi:
-            # Every line goes to the target bot as its own command, all at once.
+            # Every (good) line goes to the target bot as its own command, all at once.
             texts = [f"{command} {l}" for l in lines]
+            body = "\n".join(lines)
         elif "\n" in body.strip():
             # No /multi: only the first line is sent (silently, the rest is dropped).
             body = lines[0]
