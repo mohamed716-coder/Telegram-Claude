@@ -183,7 +183,7 @@ async def test_code_bad_args(app):
 
 
 async def test_free_user_blocked(app):
-    ev = await send(app, USER, "/kd hello")
+    ev = await send(app, USER, "/kd 1hello")
     assert "needs Premium" in ev.last
     assert app.relay.sent == []
 
@@ -199,8 +199,8 @@ async def test_redeem_then_use_and_status(app, clock):
     status = (await send(app, USER, "/status")).last
     assert "24 days, 19 hours" in status
 
-    ev = await send(app, USER, "/kd hello there")
-    assert app.relay.sent == ["/kd hello there"]
+    ev = await send(app, USER, "/kd 1hello there")
+    assert app.relay.sent == ["/kd 1hello there"]
     assert ev.replies[0].deleted  # "Working on it…" removed after the answer
 
     assert "already been used" in (await send(app, 99, f"/redeem {code}")).last
@@ -210,22 +210,50 @@ async def test_redeem_then_use_and_status(app, clock):
 async def test_antispam_from_code(app):
     [code] = await make_code(app, "25 60 100")
     await send(app, USER, f"/redeem {code}")
-    await send(app, USER, "/kd one")
-    ev = await send(app, USER, "/zz two")
+    await send(app, USER, "/kd 1one")
+    ev = await send(app, USER, "/zz 1two")
     assert "Please wait" in ev.last
-    assert app.relay.sent == ["/kd one"]
+    assert app.relay.sent == ["/kd 1one"]
 
 
 async def test_expired(app, clock):
     [code] = await make_code(app, "1 0 100")
     await send(app, USER, f"/redeem {code}")
     clock[0] += DAY + 1
-    assert "expired" in (await send(app, USER, "/kd hi")).last
+    assert "expired" in (await send(app, USER, "/kd 1hi")).last
     assert "Plan:</b> Free" in (await send(app, USER, "/status")).last
 
 
 async def test_relay_needs_message(app):
-    assert "Usage: /ko" in (await send(app, OWNER, "/ko")).last
+    assert (await send(app, OWNER, "/ko")).last == "ERROR: INCORRECT INPUT"
+
+
+async def test_message_must_start_with_a_number(app):
+    [code] = await make_code(app, "25 0 100")
+    await send(app, USER, f"/redeem {code}")
+    for bad in ("/kd hello", "/zz x123", "/ko -5", "/kd \n\n"):
+        assert (await send(app, USER, bad)).last == "ERROR: INCORRECT INPUT"
+    assert app.relay.sent == [] and app.store.get_credits(USER) == 100  # nothing sent or charged
+    for good in ("/kd 5", "/zz 123abc", "/ko 0 hello"):
+        await send(app, USER, good)
+    assert app.relay.sent == ["/kd 5", "/zz 123abc", "/ko 0 hello"]
+
+
+async def test_owner_also_needs_a_number(app):
+    assert (await send(app, OWNER, "/kd hello")).last == "ERROR: INCORRECT INPUT"
+    assert app.relay.sent == []
+
+
+async def test_only_first_line_is_checked_without_multi(app):
+    [code] = await make_code(app, "25 0 100")
+    await send(app, USER, f"/redeem {code}")
+    await send(app, USER, "/kd 1hi\nho")
+    assert app.relay.sent == ["/kd 1hi"]
+
+
+async def test_multi_checks_every_line(app):
+    ev = await send(app, OWNER, "/kd 1hi\nho\n3he")
+    assert ev.last == "ERROR: INCORRECT INPUT" and app.relay.sent == []
 
 
 async def test_commands_for_other_bots_ignored(app):
@@ -241,23 +269,23 @@ async def test_admin_lists(app):
     assert "Code deleted" in (await send(app, OWNER, f"/delcode {b}")).last
     assert "Bob" in (await send(app, OWNER, "/users")).last
     assert "removed" in (await send(app, OWNER, f"/removepremium {USER}")).last
-    assert "needs Premium" in (await send(app, USER, "/kd x")).last
+    assert "needs Premium" in (await send(app, USER, "/kd 1x")).last
 
 
 async def test_owner_is_told_what_other_users_send(app):
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
-    await send(app, USER, "/kd hello 123", username="bob")
-    assert (OWNER, "USER: @bob\nhello 123") in app.bot.sent  # command itself removed
-    await send(app, ADMIN2, "/zz hi there")  # another admin, no @username
-    assert (OWNER, "USER: Unknown\nhi there") in app.bot.sent
+    await send(app, USER, "/kd 1hello 123", username="bob")
+    assert (OWNER, "USER: @bob\n1hello 123") in app.bot.sent  # command itself removed
+    await send(app, ADMIN2, "/zz 1hi there")  # another admin, no @username
+    assert (OWNER, "USER: Unknown\n1hi there") in app.bot.sent
     before = len(app.bot.sent)
-    await send(app, OWNER, "/ko mine")  # the owner's own commands: no notice
+    await send(app, OWNER, "/ko 1mine")  # the owner's own commands: no notice
     assert not any(t.startswith("USER:") for _, t in app.bot.sent[before:])
 
 
 async def test_no_notice_when_request_is_refused(app):
-    await send(app, USER, "/kd hello")  # not Premium: nothing is relayed
+    await send(app, USER, "/kd 1hello")  # not Premium: nothing is relayed
     assert not any(t.startswith("USER:") for _, t in app.bot.sent)
 
 
@@ -265,7 +293,7 @@ async def test_no_notice_when_request_is_refused(app):
 
 async def test_edit_updates_the_same_message_with_footer(app):
     app.relay.update = "final answer"
-    await send(app, OWNER, "/kd hi", username="alice")
+    await send(app, OWNER, "/kd 1hi", username="alice")
     assert app.bot.sent == [(OWNER, "answer")]  # one message only...
     assert app.bot.edits == [(OWNER, 501, "final answer" + footer("@alice"))]  # ...edited later
 
@@ -275,7 +303,7 @@ async def test_custom_texts_with_line_6(app):
     await set_response(app, "setresponseaft", "hey, thanks for using our service\n<line_6>\nhave a good day")
     app.relay.first = answer_with_line6("• PROCESSED: 3 + 0 / 10")
     app.relay.update = answer_with_line6("• PROCESSED: 10 + 0 / 10")
-    await send(app, OWNER, "/kd hi")  # this user has no @username
+    await send(app, OWNER, "/kd 1hi")  # this user has no @username
     assert app.bot.sent == [(OWNER, "please wait")]
     assert app.bot.edits[-1][2] == (
         "hey, thanks for using our service\n• PROCESSED: 10 + 0 / 10\nhave a good day"
@@ -286,7 +314,7 @@ async def test_custom_texts_with_line_6(app):
 async def test_any_line_tag(app):
     await set_response(app, "setresponseaft", "a: <line_4>\nb: <line_6>\nmissing: [<line_20>]")
     app.relay.update = answer_with_line6("• PROCESSED: 10 + 0 / 10")
-    await send(app, OWNER, "/kd hi")
+    await send(app, OWNER, "/kd 1hi")
     assert app.bot.edits[-1][2] == (
         "a: l4\nb: • PROCESSED: 10 + 0 / 10\nmissing: []" + footer("Unknown")
     )
@@ -305,15 +333,15 @@ async def test_zero_texts_when_nothing_was_processed(app):
     await set_response(app, "setresponseaft", "not used here")
     app.relay.first = answer_with_line6("• PROCESSED: 0 + 10 / 10")
     app.relay.update = answer_with_line6("• PROCESSED: 0 + 10 / 10")
-    await send(app, OWNER, "/kd hi", username="bob")
+    await send(app, OWNER, "/kd 1hi", username="bob")
     assert app.bot.sent == [(OWNER, "starting…")]
     assert app.bot.edits[-1][2] == "failed: • PROCESSED: 0 + 10 / 10" + footer("@bob")
 
 
 async def test_each_command_has_its_own_texts(app):
     await set_response(app, "setresponsebef", "zz text", command="/zz")
-    await send(app, OWNER, "/zz hi")
-    await send(app, OWNER, "/kd hi")  # nothing set for /kd: the target bot's message as it is
+    await send(app, OWNER, "/zz 1hi")
+    await send(app, OWNER, "/kd 1hi")  # nothing set for /kd: the target bot's message as it is
     assert [t for _, t in app.bot.sent] == ["zz text", "answer"]
     assert app.store.get_setting("setresponsebef:zz") == "zz text"
     assert app.store.get_setting("setresponsebef:kd") is None
@@ -337,7 +365,7 @@ async def test_setresponse_is_admin_only_and_can_be_reset(app):
 
 
 async def test_buttons_are_admin_only_and_single_use(app):
-    question = (await send(app, OWNER, "/setresponsebef\nhello")).replies[-1]
+    question = (await send(app, OWNER, "/setresponsebef\n1hello")).replies[-1]
     stranger = await press(app, question, "/kd", uid=USER)
     assert stranger.answers == ["Only admins can do this."] and stranger.edited is None
     assert app.store.get_setting("setresponsebef:kd") is None
@@ -353,7 +381,7 @@ async def test_sends_new_message_if_edit_fails(app):
 
     app.bot.edit_message = broken_edit
     app.relay.update = "final"
-    await send(app, OWNER, "/kd hi")
+    await send(app, OWNER, "/kd 1hi")
     assert [t for _, t in app.bot.sent] == ["answer", "final" + footer("Unknown")]
 
 
@@ -363,20 +391,20 @@ async def test_credits_deducted_on_use(app):
     [code] = await make_code(app, "25 0 50")
     await send(app, USER, f"/redeem {code}")
     assert app.store.get_credits(USER) == 50
-    await send(app, USER, "/kd hello")
+    await send(app, USER, "/kd 1hello")
     assert app.store.get_credits(USER) == 45  # 50 - 5
 
 
 async def test_zero_credits_blocks_use(app):
     [code] = await make_code(app, "25 0 3")  # only 3 credits, need 5
     await send(app, USER, f"/redeem {code}")
-    ev = await send(app, USER, "/kd hello")
+    ev = await send(app, USER, "/kd 1hello")
     assert "Not enough credits" in ev.last
     assert app.relay.sent == []
 
 
 async def test_admins_dont_use_credits(app):
-    await send(app, OWNER, "/kd hello")
+    await send(app, OWNER, "/kd 1hello")
     # owner has no credits row, should work fine
 
 
@@ -390,7 +418,7 @@ async def test_credits_refunded_on_no_answer(app):
     app.relay = NoAnswerRelay()
     [code] = await make_code(app, "25 0 50")
     await send(app, USER, f"/redeem {code}")
-    await send(app, USER, "/kd hello")
+    await send(app, USER, "/kd 1hello")
     assert app.store.get_credits(USER) == 50  # refunded
 
 
@@ -432,15 +460,15 @@ async def test_admin_status_shows_all_users(app):
 
 async def test_off_blocks_command(app):
     await send(app, OWNER, "/off /kd")
-    ev = await send(app, OWNER, "/kd hello")  # owner is exempt
-    assert app.relay.sent == ["/kd hello"]
+    ev = await send(app, OWNER, "/kd 1hello")  # owner is exempt
+    assert app.relay.sent == ["/kd 1hello"]
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
-    ev = await send(app, USER, "/kd test")
+    ev = await send(app, USER, "/kd 1test")
     assert "currently off" in ev.last
     # /zz should still work
-    ev2 = await send(app, USER, "/zz test")
-    assert "/zz test" in app.relay.sent
+    ev2 = await send(app, USER, "/zz 1test")
+    assert "/zz 1test" in app.relay.sent
 
 
 async def test_on_reenables_command(app):
@@ -448,8 +476,8 @@ async def test_on_reenables_command(app):
     await send(app, OWNER, "/on /kd")
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
-    await send(app, USER, "/kd test")
-    assert "/kd test" in app.relay.sent
+    await send(app, USER, "/kd 1test")
+    assert "/kd 1test" in app.relay.sent
 
 
 async def test_off_all_commands(app):
@@ -457,25 +485,25 @@ async def test_off_all_commands(app):
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
     for cmd in ("kd", "ko", "zz"):
-        ev = await send(app, USER, f"/{cmd} test")
+        ev = await send(app, USER, f"/{cmd} 1test")
         assert "currently off" in ev.last
     await send(app, OWNER, "/on")
-    ev = await send(app, USER, "/kd test")
-    assert "/kd test" in app.relay.sent
+    ev = await send(app, USER, "/kd 1test")
+    assert "/kd 1test" in app.relay.sent
 
 
 async def test_owner_multiline_sends_all_lines_together(app):
-    ev = await send(app, OWNER, "/kd hi\nho\nhe")
-    assert app.relay.batches == [["/kd hi", "/kd ho", "/kd he"]]  # one batch, sent at once
+    ev = await send(app, OWNER, "/kd 1hi\n1ho\n1he")
+    assert app.relay.batches == [["/kd 1hi", "/kd 1ho", "/kd 1he"]]  # 1one batch, sent at once
     assert ev.replies[0].text == "Sending 3 messages…" and ev.replies[0].deleted
-    assert [t for _, t in app.bot.sent] == ["answer /kd hi", "answer /kd ho", "answer /kd he"]
+    assert [t for _, t in app.bot.sent] == ["answer /kd 1hi", "answer /kd 1ho", "answer /kd 1he"]
 
 
 async def test_multiline_is_owner_only(app):
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
-    ev = await send(app, USER, "/kd hi\nho\nhe")
-    assert app.relay.sent == ["/kd hi"]  # only the first line, no batch
+    ev = await send(app, USER, "/kd 1hi\n1ho\n1he")
+    assert app.relay.sent == ["/kd 1hi"]  # only the first line, no batch
     assert app.relay.batches == [] and "multi" not in ev.last.lower()
     assert app.store.get_credits(USER) == 100 - 5
 
@@ -485,8 +513,8 @@ async def test_multi_lets_a_user_send_lines_separately(app):
     await send(app, USER, f"/redeem {code}")
     ev = await send(app, OWNER, f"/multi {USER}")
     assert "can now send multi-line" in ev.last
-    ev = await send(app, USER, "/kd hi\nho\nhe")
-    assert app.relay.batches == [["/kd hi", "/kd ho", "/kd he"]]
+    ev = await send(app, USER, "/kd 1hi\n1ho\n1he")
+    assert app.relay.batches == [["/kd 1hi", "/kd 1ho", "/kd 1he"]]
     assert app.store.get_credits(USER) == 100 - 3 * 5  # 5 credits per line
 
 
@@ -494,7 +522,7 @@ async def test_multi_needs_credits_for_every_line(app):
     [code] = await make_code(app, "25 0 10")
     await send(app, USER, f"/redeem {code}")
     await send(app, OWNER, f"/multi {USER}")
-    ev = await send(app, USER, "/kd hi\nho\nhe")
+    ev = await send(app, USER, "/kd 1hi\n1ho\n1he")
     assert "Not enough credits" in ev.last and "15" in ev.last
     assert app.relay.sent == [] and app.store.get_credits(USER) == 10
 
@@ -510,7 +538,7 @@ async def test_multi_line_limit(app):
 
 async def test_multi_still_needs_premium(app):
     await send(app, OWNER, f"/multi {USER}")
-    ev = await send(app, USER, "/kd hi\nho")
+    ev = await send(app, USER, "/kd 1hi\n1ho")
     assert "needs Premium" in ev.last and app.relay.sent == []
 
 
@@ -524,8 +552,8 @@ async def test_unmulti_and_list(app):
     assert "No users" in ev.last
     [code] = await make_code(app, "25 0 100")
     await send(app, USER, f"/redeem {code}")
-    await send(app, USER, "/kd hi\nho")
-    assert app.relay.sent == ["/kd hi"]  # back to the first line only
+    await send(app, USER, "/kd 1hi\n1ho")
+    assert app.relay.sent == ["/kd 1hi"]  # back to the first line only
 
 
 async def test_multi_is_admin_only(app):
@@ -535,8 +563,8 @@ async def test_multi_is_admin_only(app):
 
 
 async def test_owner_multiline_skips_blank_lines(app):
-    await send(app, OWNER, "/kd hi\n\nhe")
-    assert app.relay.batches == [["/kd hi", "/kd he"]]
+    await send(app, OWNER, "/kd 1hi\n\n1he")
+    assert app.relay.batches == [["/kd 1hi", "/kd 1he"]]
 
 
 async def test_off_is_owner_only(app):

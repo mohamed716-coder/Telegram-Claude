@@ -41,6 +41,8 @@ RESPONSE_COMMANDS = ("setresponsebef", "setresponseaft", "setresponse0bef", "set
 # Callback data of the "which command?" buttons: "setresp:<token>:<relay command or *>".
 BUTTON_PREFIX = "setresp"
 CREDIT_COST = 5
+# Reply when a /kd /zz /ko message doesn't start with a number.
+INCORRECT_INPUT = "ERROR: INCORRECT INPUT"
 # Most lines a /multi user (not the owner) can send in one message.
 MULTI_MAX_LINES = 10
 
@@ -349,11 +351,13 @@ class BotApp:
             wait_s = row["cooldown"]
             needs_credits = True
         command = text.split(maxsplit=1)[0]
-        if len(text.split(maxsplit=1)) < 2:
-            return await self.reply(event, f"Usage: {command} &lt;your message&gt;")
-        body = text.split(maxsplit=1)[1]
+        body = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
         lines = [l for l in body.split("\n") if l.strip()]
         multi = len(lines) > 1 and self.can_multi(uid)
+        # The message (every line, for /multi) must start with a number.
+        checked = lines if multi else lines[:1]
+        if not checked or not all(l.lstrip()[0].isdigit() for l in checked):
+            return await self.reply(event, INCORRECT_INPUT)
         if multi and uid != self.owner_id and len(lines) > MULTI_MAX_LINES:
             return await self.reply(event, f"❌ Too many lines: at most {MULTI_MAX_LINES} at once.")
         wait = self.cooldown.remaining(uid, wait_s)

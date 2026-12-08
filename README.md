@@ -9,6 +9,9 @@ User ◀── @YourBot sends back @KageNoKoroshiBot's answer ◀─────
 ```
 
 The message is passed on exactly as the user typed it (command and text).
+The text after the command must start with a number (e.g. `/kd 123 hello`); otherwise
+the bot answers `ERROR: INCORRECT INPUT` and nothing is sent or charged. With `/multi`,
+every line must start with a number.
 
 ## Plans and codes
 
